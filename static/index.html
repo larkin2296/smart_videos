@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>智能视频分割 DEMO</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link href="/static/bootstrap.min.css" rel="stylesheet">
+    <style>
+      body { background: #f7f8fa; }
+      .main-card { max-width: 720px; margin: 40px auto; background: #fff; border-radius: 12px; box-shadow:0 4px 14px 0 rgba(0,0,0,0.08); padding:36px 44px 32px 44px;}
+      .segment-block {border:1px solid #eee; border-radius: 8px; padding:13px 17px; margin-bottom:15px;}
+      .segment-block b {font-size:16px;}
+      .divider {border-bottom:1px solid #eee; margin:18px 0 22px 0;}
+      .text-green {color: #198754;}
+    </style>
+</head>
+<body>
+<div class="main-card">
+  <h2 class="mb-4">智能视频分割 <span class="text-secondary fs-5">DEMO</span></h2>
+  <button class="btn btn-outline-danger" onclick="resetAll()">重制</button>
+
+  <!-- 上传 -->
+  <div class="mb-3">
+      <label class="form-label">选择视频文件(受demo限制，请上传小于300M的视频)：</label>
+      <input class="form-control" type="file" id="fileInput">
+      <div class="progress" style="margin-top:10px; width:300px; display:none;text-align: center;">
+        <div id="progressBar" class="progress-bar" style="width:0%">0%</div>
+      </div>
+      <button class="btn btn-primary mt-3" onclick="upload()">上传</button>
+      <div id="result" class="mt-2"></div>
+  </div>
+
+  <!-- 分段参数 -->
+  <!-- <div class="row mb-3 align-items-center">
+      <div class="col-auto">
+          <label for="segSeconds" class="form-label mb-0">每段时长</label>
+      </div>
+      <div class="col-auto">
+          <input type="number" class="form-control" id="segSeconds" value="30" style="width: 110px;" min="1">
+      </div>
+      <div class="col-auto">
+          <span class="text-secondary">秒</span>
+      </div>
+  </div> -->
+
+  <!-- 解析视频 -->
+  <div id="parseSection" style="display:none;">
+      <button class="btn btn-success" onclick="parseVideo()">解析视频</button>
+      <span id="parsingText" class="text-primary ms-2" style="display:none;">解析中，请稍候...</span>
+  </div>
+
+    <div id="splitbyai" class="p-3 mb-4 rounded shadow-sm bg-light" style="max-width: 100%; display:none;">
+        <label for="aiSplitPrompt" class="form-label fw-bold" style="font-size: 1.08rem; color: #555;">
+            deepseek剪辑视频：
+        </label>
+        <div class="input-group mb-2" style="max-width:600px;">
+        <input type="text"
+                id="aiSplitPrompt"
+                class="form-control"
+                style="height: 52px; font-size: 1.1rem; border-radius: 10px;"
+                placeholder="比如：按不同商品功能切、只保留介绍包包优点等"/>
+        <button class="btn btn-primary ms-2 px-4"
+                style="font-weight: 600; border-radius: 10px;"
+                onclick="aiSplitSegments()">智能分段</button>
+        </div>
+        <span id="aiSplitParsingTip" style="display:none; color:#1d70b8; font-weight:500;">正在智能分段，请稍候...</span>
+    </div>
+
+
+  <div class="divider"></div>
+
+  <!-- 展示分段 -->
+  <div id="editSection"></div>
+  <div id="splitSection" style="display:none;">
+      <button class="btn btn-warning" onclick="submitSegments()">提交切分视频</button>
+      <span id="parsingText2" class="text-primary ms-2" style="display:none;">解析中，请稍候（受服务器限制，请等待2min～5min）...</span>
+  </div>
+  <div class="progress" id="ossProgressBar" style="margin-top:10px; width:300px; display:none;background-color:#0d6efd;color:#ffffff;text-align: center;">
+    <div class="progress-bar" style="width:0%;">0%</div>
+  </div>
+
+  <!-- 下载和重制 -->
+  <div id="downloadSection" style="display:none;margin-top: 24px;">
+      <a class="btn btn-primary me-2" id="downloadBtn" href="javascript:void(0);" onclick="downloadAndReset()">下载全部视频片段</a>
+  </div>
+</div>
+
+<script>
+    let uploadedFile = '';
+    let lastSegments = [];
+    let ossDownloadUrl = "";
+
+    function upload() {
+        let fileInput = document.getElementById('fileInput');
+        let file = fileInput.files[0];
+        if (!file) return alert('请选择文件');
+        let formData = new FormData();
+        formData.append('file', file);
+
+        // 显示进度条
+        document.querySelector('.progress').style.display = '';
+
+        let xhr = new XMLHttpRequest();
+        xhr.open('POST', '/upload', true);
+
+        xhr.upload.onprogress = function(e) {
+            if (e.lengthComputable) {
+                let percent = Math.round(e.loaded / e.total * 100);
+                let bar = document.getElementById('progressBar');
+                bar.style.width = percent + '%';
+                bar.innerText = percent + '%';
+            }
+        };
+
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                // 解析后端返回的json
+                let data = {};
+                try {
+                    data = JSON.parse(xhr.responseText);
+                } catch(e) {
+                    data = {msg: '服务端返回非JSON：' + xhr.responseText};
+                }
+                document.getElementById('result').innerHTML = '<span class="text-green">上传结果：'+data.msg+'</span>';
+                if(data.filename){
+                    uploadedFile = data.filename;
+                    document.getElementById('parseSection').style.display='';
+                }
+            } else {
+                document.getElementById('result').innerHTML = '<span class="text-danger">上传失败！</span>';
+            }
+            // 重置进度条
+            document.getElementById('progressBar').style.width = '0%';
+            document.getElementById('progressBar').innerText = '0%';
+            document.querySelector('.progress').style.display = 'none';
+        };
+
+        xhr.onerror = function() {
+            document.getElementById('result').innerHTML = '<span class="text-danger">上传出错！</span>';
+            document.getElementById('progressBar').style.width = '0%';
+            document.getElementById('progressBar').innerText = '0%';
+            document.querySelector('.progress').style.display = 'none';
+        };
+
+        xhr.send(formData);
+    }
+
+    function parseVideo(){
+        document.getElementById('parsingText').style.display = '';
+        fetch('/parse_video', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({filename: uploadedFile})
+        })
+        .then(res => res.json())
+        .then(data => {
+            document.getElementById('parsingText').style.display = 'none';
+            // 解析后显示智能分段按钮
+            document.getElementById('splitbyai').style.display = '';
+        })
+        .catch(() => {
+            alert('解析失败');
+            document.getElementById('parsingText').style.display = 'none';
+        });
+    }
+
+
+    function showSegmentsEditor(segments){
+        lastSegments = segments || [];
+        let html = '';
+        if(!segments.length){
+            html = '<div class="text-danger">未解析到分段</div>';
+        } else {
+            html += '<h5>分段信息</h5>';
+            segments.forEach((seg, i) => {
+                html += `
+                <div class="segment-block">
+                  <div><b>第${i+1}段</b></div>
+                  <div class="text-secondary" style="font-size:13px;">
+                    开始：${seg.start}s　
+                    结束：${seg.end}s
+                  </div>
+                  <div style="margin-top:7px; color:#222;">${seg.text}</div>
+                </div>
+                `;
+            });
+        }
+        document.getElementById('editSection').innerHTML = html;
+        document.getElementById('splitSection').style.display = segments.length ? '' : 'none';
+    }
+
+    function submitSegments(){
+        document.getElementById('parsingText2').style.display = '';
+       fetch('/split_video', { 
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({segments: lastSegments, filename: uploadedFile})
+        })
+        .then(res => res.json())
+        .then(data => {
+            taskId = data.task_id;
+            pollOssProgress(taskId);
+        });
+    }
+
+    function pollOssProgress(taskId) {
+        const interval = setInterval(() => {
+            fetch('/oss_upload_progress?task_id=' + taskId)
+                .then(res => res.json())
+                .then(data => {
+                    // 更新进度条显示
+                    document.getElementById('ossProgressBar').style.display = '';
+                    document.getElementById('ossProgressBar').style.width = data.progress + '%';
+                    document.getElementById('ossProgressBar').innerText = data.progress + '%';
+
+                    if (data.download_url) {
+                        clearInterval(interval);
+                        // 展示下载按钮
+                        ossDownloadUrl = data.download_url                        
+                        document.getElementById('downloadSection').style.display = '';
+                    }
+                });
+        }, 3000);
+    }
+
+    function resetAll() {
+        if (!confirm("确定要重置并清除所有缓存文件吗？")) return;
+        fetch('/reset', {method: 'POST'})
+        .then(res => res.json())
+        .then(data => {
+            alert(data.msg);
+            location.reload();
+        })
+        .catch(() => alert("重制失败"));
+    }
+
+    function resetAllAuto() {
+        fetch('/reset', {method: 'POST'})
+        .then(res => res.json())
+        .then(data => {
+            alert(data.msg);
+            location.reload();
+        })
+        .catch(() => alert("重制失败"));
+    }
+
+    function downloadAndReset() {
+        if(!ossDownloadUrl) return alert('未获取到下载链接！');
+        // 新窗口下载
+        window.open(ossDownloadUrl, '_blank');
+        // 或直接跳转 window.location.href = ossDownloadUrl;
+        setTimeout(resetAllAuto, 1000);  // 下载后自动 reset
+    }
+
+    function aiSplitSegments() {
+        const prompt = document.getElementById('aiSplitPrompt').value.trim();
+        if (!prompt) return alert('请输入剪切要求！');
+        
+        // 显示提示
+        let aiBtn = document.querySelector('#splitbyai button');
+        aiBtn.disabled = true;
+        aiBtn.innerText = '正在智能分段...';
+        let parsingTip = document.getElementById('aiSplitParsingTip');
+        if (!parsingTip) {
+            parsingTip = document.createElement('span');
+            parsingTip.id = 'aiSplitParsingTip';
+            parsingTip.className = 'text-primary ms-2';
+            parsingTip.innerText = '正在智能分段，请稍候...';
+            aiBtn.parentNode.appendChild(parsingTip);
+        } else {
+            parsingTip.style.display = '';
+        }
+
+        fetch('/ai_split', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({
+                segments: window.segmentsForAISplit,   // 你需要把parse之后的segments先保存到window里
+                prompt: prompt
+            })
+        })
+        .then(res=>res.json())
+        .then(data=>{
+            aiBtn.disabled = false;
+            aiBtn.innerText = '智能分段';
+            parsingTip.style.display = 'none';
+            if(data.segments){
+                showSegmentsEditor(data.segments);
+                document.getElementById('parsingText').style.display = 'none';
+            }else{
+                alert('智能分段失败: ' + (data.msg || ''));
+            }
+        })
+        .catch(() => {
+            aiBtn.disabled = false;
+            aiBtn.innerText = '智能分段';
+            parsingTip.style.display = 'none';
+            alert('智能分段请求失败');
+        });
+    }
+
+
+</script>
+</body>
+</html>

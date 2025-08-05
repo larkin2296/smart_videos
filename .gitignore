@@ -1,0 +1,15 @@
+temp/
+__pycache__/
+venv/
+outputs/
+
+# 忽略 Mac 的垃圾文件
+.DS_Store
+
+# 如果有日志
+*.log
+
+# pyc文件
+*.pyc
+
+.env
